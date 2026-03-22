@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MCP Visualization — How Model Context Protocol Works</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0d1117;--surface:#161b22;--surface2:#1c2333;--border:#30363d;
+  --text:#e6edf3;--text-dim:#8b949e;--text-muted:#484f58;
+  --accent:#58a6ff;--accent-glow:rgba(88,166,255,.25);
+  --claude:#a371f7;--claude-bg:rgba(163,113,247,.1);--claude-border:rgba(163,113,247,.3);
+  --mcp:#3fb950;--mcp-bg:rgba(63,185,80,.1);--mcp-border:rgba(63,185,80,.3);
+  --api:#f0883e;--api-bg:rgba(240,136,62,.1);--api-border:rgba(240,136,62,.3);
+  --user:#58a6ff;--user-bg:rgba(88,166,255,.1);--user-border:rgba(88,166,255,.3);
+  --tools-color:#f97583;--resources-color:#56d364;--prompts-color:#d2a8ff;
+  --radius:10px;--transition:0.3s ease;
+}
+html{font-size:14px}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);display:flex;height:100vh;overflow:hidden}
+
+/* Sidebar */
+.sidebar{width:220px;min-width:220px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:24px 16px;gap:24px;z-index:10}
+.sidebar-title{font-size:1.1rem;font-weight:700;color:var(--text);letter-spacing:-.02em}
+.sidebar-subtitle{font-size:.75rem;color:var(--text-dim);margin-top:4px}
+.sidebar-buttons{display:flex;flex-direction:column;gap:8px}
+.sidebar-btn{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-size:.85rem;font-weight:500;transition:var(--transition)}
+.sidebar-btn i{font-size:1rem;width:20px;text-align:center}
+.sidebar-btn.tools-btn i{color:var(--tools-color)}
+.sidebar-btn.resources-btn i{color:var(--resources-color)}
+.sidebar-btn.prompts-btn i{color:var(--prompts-color)}
+.sidebar-btn:hover{border-color:var(--text-muted);background:#22283a}
+.sidebar-btn.active.tools-btn{border-color:var(--tools-color);background:rgba(249,117,131,.12);box-shadow:0 0 12px rgba(249,117,131,.15)}
+.sidebar-btn.active.resources-btn{border-color:var(--resources-color);background:rgba(86,211,100,.12);box-shadow:0 0 12px rgba(86,211,100,.15)}
+.sidebar-btn.active.prompts-btn{border-color:var(--prompts-color);background:rgba(210,168,255,.12);box-shadow:0 0 12px rgba(210,168,255,.15)}
+.sidebar-legend{margin-top:auto;display:flex;flex-direction:column;gap:6px}
+.legend-item{display:flex;align-items:center;gap:8px;font-size:.72rem;color:var(--text-dim)}
+.legend-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+
+/* Main area */
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.tabs{display:flex;border-bottom:1px solid var(--border);background:var(--surface);padding:0 24px;gap:4px;flex-shrink:0}
+.tab{padding:12px 20px;cursor:pointer;font-size:.85rem;font-weight:500;color:var(--text-dim);border-bottom:2px solid transparent;transition:var(--transition);position:relative}
+.tab:hover{color:var(--text)}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+
+.flow-container{flex:1;overflow:auto;padding:32px 32px 80px}
+.flow-wrap{display:none}
+.flow-wrap.active{display:block}
+
+/* No-prompts banner */
+.no-prompts-banner{display:none;background:rgba(210,168,255,.08);border:1px solid rgba(210,168,255,.2);border-radius:var(--radius);padding:12px 18px;margin-bottom:20px;font-size:.82rem;color:var(--prompts-color);align-items:center;gap:10px}
+.no-prompts-banner i{font-size:1rem}
+.no-prompts-banner.visible{display:flex}
+
+/* Flow grid */
+.flow-grid{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+
+/* Node card */
+.node-card{
+  position:relative;
+  width:230px;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  padding:16px;
+  cursor:pointer;
+  transition:all .35s ease;
+  flex-shrink:0;
+}
+.node-card:hover{border-color:var(--text-muted);transform:translateY(-2px);box-shadow:0 4px 16px rgba(0,0,0,.3)}
+.node-card.expanded{width:100%;max-width:700px;flex-basis:100%}
+
+/* Layer colors */
+.node-card.layer-user{border-left:3px solid var(--user)}
+.node-card.layer-claude{border-left:3px solid var(--claude)}
+.node-card.layer-mcp{border-left:3px solid var(--mcp)}
+.node-card.layer-api{border-left:3px solid var(--api)}
+
+.node-header{display:flex;align-items:center;gap:10px}
+.node-step{
+  width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:.7rem;font-weight:700;flex-shrink:0;
+}
+.layer-user .node-step{background:var(--user-bg);color:var(--user);border:1px solid var(--user-border)}
+.layer-claude .node-step{background:var(--claude-bg);color:var(--claude);border:1px solid var(--claude-border)}
+.layer-mcp .node-step{background:var(--mcp-bg);color:var(--mcp);border:1px solid var(--mcp-border)}
+.layer-api .node-step{background:var(--api-bg);color:var(--api);border:1px solid var(--api-border)}
+
+.node-icon{font-size:.95rem;width:20px;text-align:center}
+.layer-user .node-icon{color:var(--user)}
+.layer-claude .node-icon{color:var(--claude)}
+.layer-mcp .node-icon{color:var(--mcp)}
+.layer-api .node-icon{color:var(--api)}
+
+.node-label{font-size:.8rem;font-weight:500;line-height:1.35;flex:1}
+
+/* Arrow between cards */
+.node-arrow{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:28px;color:var(--text-muted);font-size:.85rem;align-self:center}
+
+/* Dimmed state */
+.node-card.dimmed{opacity:.25;filter:saturate(.3);transform:scale(.97)}
+.node-arrow.dimmed{opacity:.2}
+
+/* Highlighted state */
+.node-card.highlighted{box-shadow:0 0 20px var(--highlight-glow,rgba(88,166,255,.3));border-color:var(--highlight-color,var(--accent))}
+.node-card.highlight-tools{--highlight-color:var(--tools-color);--highlight-glow:rgba(249,117,131,.25)}
+.node-card.highlight-resources{--highlight-color:var(--resources-color);--highlight-glow:rgba(86,211,100,.25)}
+.node-card.highlight-prompts{--highlight-color:var(--prompts-color);--highlight-glow:rgba(210,168,255,.25)}
+
+/* Expanded details */
+.node-details{display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)}
+.node-card.expanded .node-details{display:block}
+.detail-section{margin-bottom:14px}
+.detail-section:last-child{margin-bottom:0}
+.detail-title{font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--text-dim);margin-bottom:6px}
+.detail-text{font-size:.82rem;color:var(--text);line-height:1.55}
+.detail-code{
+  background:#0d1117;border:1px solid var(--border);border-radius:6px;
+  padding:12px;font-family:"SFMono-Regular",Consolas,monospace;font-size:.72rem;
+  color:var(--text-dim);overflow-x:auto;white-space:pre;line-height:1.5;margin-top:6px;
+}
+.detail-callout{
+  background:rgba(88,166,255,.06);border:1px solid rgba(88,166,255,.15);
+  border-radius:6px;padding:10px 14px;font-size:.78rem;color:var(--accent);line-height:1.5;
+  display:flex;gap:8px;align-items:flex-start;
+}
+.detail-callout i{margin-top:2px;flex-shrink:0}
+
+/* Responsive */
+@media(max-width:900px){
+  .sidebar{width:60px;min-width:60px;padding:16px 8px}
+  .sidebar-title,.sidebar-subtitle,.sidebar-legend,.sidebar-btn span{display:none}
+  .sidebar-btn{justify-content:center;padding:10px}
+  .node-card{width:180px}
+}
+</style>
+</head>
+<body>
+<aside class="sidebar">
+  <div>
+    <div class="sidebar-title">MCP Primitives</div>
+    <div class="sidebar-subtitle">Click to highlight in flows</div>
+  </div>
+  <div class="sidebar-buttons">
+    <button class="sidebar-btn tools-btn" data-primitive="tools" onclick="togglePrimitive('tools')">
+      <i class="fa-solid fa-wrench"></i><span>Tools</span>
+    </button>
+    <button class="sidebar-btn resources-btn" data-primitive="resources" onclick="togglePrimitive('resources')">
+      <i class="fa-solid fa-database"></i><span>Resources</span>
+    </button>
+    <button class="sidebar-btn prompts-btn" data-primitive="prompts" onclick="togglePrimitive('prompts')">
+      <i class="fa-solid fa-comment-dots"></i><span>Prompts</span>
+    </button>
+  </div>
+  <div class="sidebar-legend">
+    <div class="legend-item"><div class="legend-dot" style="background:var(--user)"></div>User / Admin</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--claude)"></div>Claude</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--mcp)"></div>MCP Server</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--api)"></div>API / External</div>
+  </div>
+</aside>
+
+<main class="main">
+  <nav class="tabs">
+    <div class="tab active" data-tab="freeform" onclick="switchTab('freeform')">Free-Form User Flow</div>
+    <div class="tab" data-tab="enterprise" onclick="switchTab('enterprise')">Enterprise Prompt Flow</div>
+  </nav>
+  <div class="flow-container">
+    <div class="flow-wrap active" id="flow-freeform"></div>
+    <div class="flow-wrap" id="flow-enterprise"></div>
+  </div>
+</main>
+
+<script>
+// ── Data ──
+const freeformSteps = [
+  {step:1,label:"User types freely",layer:"user",icon:"fa-keyboard",
+    tags:[], explanation:"The user writes a natural-language message in the chat interface — no special syntax or template needed.",
+    example:'User: "What open pull requests need review in the acme-corp/widgets repo?"',
+    callout:null},
+  {step:2,label:"Claude receives the message",layer:"claude",icon:"fa-brain",
+    tags:[], explanation:"Claude's language model receives the raw user message as the latest turn in the conversation.",
+    example:null, callout:null},
+  {step:3,label:"Claude consults the tools manifest",layer:"claude",icon:"fa-list-check",
+    tags:["tools"], explanation:"At connection time the MCP server sent a tools/list response describing every tool it exposes — name, description, and JSON Schema for parameters. Claude now reviews this manifest to understand what capabilities are available.",
+    example:`// tools/list response (received at init)
+{
+  "tools": [
+    {
+      "name": "list_pull_requests",
+      "description": "List PRs for a repo",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {"type":"string"},
+          "repo":  {"type":"string"},
+          "state": {"type":"string","enum":["open","closed","all"]}
+        },
+        "required": ["owner","repo"]
+      }
+    }
+  ]
+}`, callout:null},
+  {step:4,label:"Claude reasons about which tool(s) match the user's intent",layer:"claude",icon:"fa-lightbulb",
+    tags:["tools"], explanation:"Claude uses its understanding of the user's request and the tool descriptions to determine which tool(s) are relevant. It may select zero, one, or many tools.",
+    example:'Internal reasoning:\n"The user wants open PRs for acme-corp/widgets.\nThe list_pull_requests tool matches — I\'ll set state=open."',
+    callout:"Claude never executes code directly — it only decides which MCP tool to call and with what parameters."},
+  {step:5,label:"Claude selects tool(s) and constructs parameters",layer:"claude",icon:"fa-code",
+    tags:["tools"], explanation:"Claude picks the tool(s) and builds a valid parameter object that conforms to each tool's JSON Schema.",
+    example:`// tool call Claude constructs
+{
+  "name": "list_pull_requests",
+  "arguments": {
+    "owner": "acme-corp",
+    "repo": "widgets",
+    "state": "open"
+  }
+}`, callout:null},
+  {step:6,label:"Claude calls the selected MCP tool(s)",layer:"claude",icon:"fa-paper-plane",
+    tags:["tools"], explanation:"Claude sends a tools/call request to the MCP server over the established transport (stdio, SSE, or Streamable HTTP).",
+    example:`// JSON-RPC request
+{
+  "jsonrpc": "2.0",
+  "method": "tools/call",
+  "params": {
+    "name": "list_pull_requests",
+    "arguments": {"owner":"acme-corp","repo":"widgets","state":"open"}
+  },
+  "id": 1
+}`, callout:null},
+  {step:7,label:"MCP server translates to internal API call(s)",layer:"mcp",icon:"fa-exchange-alt",
+    tags:["tools","resources"], explanation:"The MCP server receives the tool call and maps it to one or more real API requests — e.g. calling the GitHub REST API with the proper auth token.",
+    example:`// MCP server handler
+async function handleListPRs({owner, repo, state}) {
+  const res = await fetch(
+    \`https://api.github.com/repos/\${owner}/\${repo}/pulls?state=\${state}\`,
+    { headers: { Authorization: \`token \${GITHUB_TOKEN}\` } }
+  );
+  return res.json();
+}`, callout:"This is why the API layer itself doesn't change — MCP is purely an abstraction above it. The MCP server is the adapter between the universal MCP protocol and vendor-specific APIs."},
+  {step:8,label:"API returns data / action result",layer:"api",icon:"fa-cloud-arrow-down",
+    tags:["resources"], explanation:"The external API processes the request and returns structured data (JSON, XML, etc.) back to the MCP server.",
+    example:`// GitHub API response
+[
+  {
+    "number": 42,
+    "title": "Add widget caching",
+    "user": {"login": "alice"},
+    "created_at": "2025-03-15T09:00:00Z"
+  },
+  {
+    "number": 38,
+    "title": "Fix timezone handling",
+    "user": {"login": "bob"},
+    "created_at": "2025-03-10T14:30:00Z"
+  }
+]`, callout:null},
+  {step:9,label:"MCP server passes result back to Claude",layer:"mcp",icon:"fa-reply",
+    tags:["tools","resources"], explanation:"The MCP server wraps the API response in the standard MCP tool result format and sends it back over the transport.",
+    example:`// MCP tool result
+{
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "Found 2 open PRs:\\n#42 Add widget caching (alice)\\n#38 Fix timezone handling (bob)"
+      }
+    ]
+  },
+  "id": 1
+}`, callout:null},
+  {step:10,label:"Claude interprets the result and formulates a response",layer:"claude",icon:"fa-wand-magic-sparkles",
+    tags:[], explanation:"Claude reads the structured tool result and synthesizes a natural-language answer for the user, adding context, formatting, or follow-up suggestions.",
+    example:null, callout:null},
+  {step:11,label:"Claude responds to user",layer:"claude",icon:"fa-message",
+    tags:[], explanation:"The final formatted response is delivered to the user in the chat interface.",
+    example:'Claude: "There are 2 open pull requests in acme-corp/widgets:\\n\\n1. **#42 — Add widget caching** by alice (Mar 15)\\n2. **#38 — Fix timezone handling** by bob (Mar 10)\\n\\nWould you like me to review either of them?"',
+    callout:null}
+];
+
+const enterpriseSteps = [
+  {step:1,label:"Admin configures MCP connection and selects prompt templates",layer:"user",icon:"fa-user-shield",
+    tags:["prompts"], explanation:"An admin connects the team's MCP server and picks which prompt templates to expose to end-users. This curates the experience so users see only sanctioned workflows.",
+    example:`// Admin config panel
+{
+  "mcpServer": "https://mcp.internal.acme.com",
+  "exposedPrompts": [
+    "review-pull-request",
+    "summarize-incident",
+    "draft-rfc"
+  ]
+}`, callout:"Prompt templates let orgs standardise workflows — every team member gets the same high-quality prompt without needing prompt-engineering skills."},
+  {step:2,label:"User sees available prompt templates",layer:"user",icon:"fa-th-list",
+    tags:["prompts"], explanation:"The client application displays the admin-approved prompt templates as selectable options — like a menu of pre-built workflows.",
+    example:'UI shows:\n  📋 Review Pull Request\n  📝 Summarize Incident\n  📄 Draft RFC',
+    callout:null},
+  {step:3,label:"User selects a prompt and fills in arguments",layer:"user",icon:"fa-pen-to-square",
+    tags:["prompts"], explanation:"The user picks a template and fills in the required arguments (e.g. a PR number, incident ID). The client validates inputs against the prompt's argument schema.",
+    example:`Selected: "review-pull-request"
+Arguments:
+  repo:   "acme-corp/widgets"
+  pr_num: 42`, callout:null},
+  {step:4,label:"Client calls prompts/get on the MCP server",layer:"mcp",icon:"fa-download",
+    tags:["prompts"], explanation:"The client sends a prompts/get request to the MCP server with the prompt name and the user-supplied arguments.",
+    example:`{
+  "jsonrpc": "2.0",
+  "method": "prompts/get",
+  "params": {
+    "name": "review-pull-request",
+    "arguments": {
+      "repo": "acme-corp/widgets",
+      "pr_num": "42"
+    }
+  },
+  "id": 2
+}`, callout:null},
+  {step:5,label:"MCP server returns constructed prompt message(s)",layer:"mcp",icon:"fa-file-code",
+    tags:["prompts"], explanation:"The MCP server substitutes the arguments into the template and returns one or more fully-formed prompt messages ready for the model.",
+    example:`{
+  "result": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "type": "text",
+          "text": "Review PR #42 in acme-corp/widgets. Check for security issues, test coverage, and code style. Provide a structured review with severity ratings."
+        }
+      }
+    ]
+  }
+}`, callout:"The template does the prompt-engineering so individual users don't have to — ensuring consistent, high-quality prompts across the org."},
+  {step:6,label:"Client injects prompt into Claude's context",layer:"user",icon:"fa-syringe",
+    tags:["prompts"], explanation:"The client takes the returned messages and injects them into Claude's conversation as if the user had typed them. The user sees the prompt appear in the chat.",
+    example:null, callout:null},
+  {step:7,label:"Claude receives the prompt and consults tools manifest",layer:"claude",icon:"fa-brain",
+    tags:["tools","prompts"], explanation:"Claude receives the injected prompt and reviews the tools manifest — the same manifest it received at connection time — to figure out how to fulfil the prompt's goal.",
+    example:null, callout:null},
+  {step:8,label:"Claude reasons about which tool(s) are needed",layer:"claude",icon:"fa-lightbulb",
+    tags:["tools"], explanation:"Claude analyses the prompt's intent and matches it against available tools. For a PR review it might need to fetch the diff, list comments, and check CI status.",
+    example:'Internal reasoning:\n"I need the PR diff → get_pull_request_diff\nI need CI status → get_check_runs\nI\'ll call both tools."',
+    callout:null},
+  {step:9,label:"Claude selects tool(s) and constructs parameters",layer:"claude",icon:"fa-code",
+    tags:["tools"], explanation:"Claude builds the parameter objects for each selected tool, conforming to their JSON Schemas.",
+    example:`// Two parallel tool calls
+[
+  {"name":"get_pull_request_diff","arguments":{"owner":"acme-corp","repo":"widgets","pull_number":42}},
+  {"name":"get_check_runs","arguments":{"owner":"acme-corp","repo":"widgets","ref":"pr-42-head-sha"}}
+]`, callout:null},
+  {step:10,label:"Claude calls the selected MCP tool(s)",layer:"claude",icon:"fa-paper-plane",
+    tags:["tools"], explanation:"Claude sends tools/call requests to the MCP server for each tool it selected.",
+    example:null, callout:null},
+  {step:11,label:"MCP server translates to internal API call(s)",layer:"mcp",icon:"fa-exchange-alt",
+    tags:["tools","resources"], explanation:"The MCP server maps each tool call to the appropriate backend API requests with proper authentication.",
+    example:`// Parallel API calls
+GET /repos/acme-corp/widgets/pulls/42/files
+GET /repos/acme-corp/widgets/commits/{sha}/check-runs`,
+    callout:"This is why the API layer itself doesn't change — MCP is purely an abstraction above it."},
+  {step:12,label:"API returns data / action result",layer:"api",icon:"fa-cloud-arrow-down",
+    tags:["resources"], explanation:"The external APIs return the requested data — diffs, check results, etc.",
+    example:`// Diff response (truncated)
+{
+  "files": [
+    {"filename":"src/cache.js","patch":"@@ -1,3 +1,15 @@ ..."}
+  ]
+}
+// Check runs
+{
+  "check_runs": [{"name":"tests","conclusion":"success"}]
+}`, callout:null},
+  {step:13,label:"MCP server passes result back to Claude",layer:"mcp",icon:"fa-reply",
+    tags:["tools","resources"], explanation:"Results are wrapped in the MCP tool result format and sent back to Claude.",
+    example:null, callout:null},
+  {step:14,label:"Claude interprets the result and formulates a response",layer:"claude",icon:"fa-wand-magic-sparkles",
+    tags:[], explanation:"Claude synthesizes all the tool results into a structured PR review following the prompt template's instructions.",
+    example:null, callout:null},
+  {step:15,label:"Claude responds to user",layer:"claude",icon:"fa-message",
+    tags:[], explanation:"The complete review is displayed to the user in the chat.",
+    example:'Claude: "## PR #42 Review — Add widget caching\\n\\n**Overall:** Approve with minor suggestions\\n\\n### Security (Low) ✅\\nNo issues found...\\n\\n### Test Coverage (Medium) ⚠️\\nNew cache module has 60% coverage — consider adding edge-case tests...\\n\\n### Code Style (Low) ✅\\nConsistent with repo conventions."',
+    callout:null}
+];
+
+// ── State ──
+let activeTab = "freeform";
+let activePrimitive = null;
+let expandedNodes = {freeform: null, enterprise: null};
+
+// ── Rendering ──
+function renderFlow(containerId, steps) {
+  const el = document.getElementById(containerId);
+  let html = `<div class="no-prompts-banner" id="banner-${containerId}"><i class="fa-solid fa-circle-info"></i><span>Prompts are not used in the Free-Form flow — this flow relies on the user's natural language instead of pre-built templates.</span></div>`;
+  html += '<div class="flow-grid">';
+  steps.forEach((s, i) => {
+    if (i > 0) html += '<div class="node-arrow" data-flow="' + containerId + '" data-idx="' + i + '"><i class="fa-solid fa-chevron-right"></i></div>';
+    const expanded = expandedNodes[containerId === 'flow-freeform' ? 'freeform' : 'enterprise'] === s.step;
+    html += `<div class="node-card layer-${s.layer}${expanded ? ' expanded' : ''}" data-flow="${containerId}" data-step="${s.step}" data-tags='${JSON.stringify(s.tags)}' onclick="toggleNode('${containerId === 'flow-freeform' ? 'freeform' : 'enterprise'}', ${s.step})">`;
+    html += `<div class="node-header">`;
+    html += `<div class="node-step">${s.step}</div>`;
+    html += `<i class="fa-solid ${s.icon} node-icon"></i>`;
+    html += `<div class="node-label">${s.label}</div>`;
+    html += `</div>`;
+    // Details
+    html += `<div class="node-details">`;
+    html += `<div class="detail-section"><div class="detail-title">What happens</div><div class="detail-text">${s.explanation}</div></div>`;
+    if (s.example) {
+      html += `<div class="detail-section"><div class="detail-title">Example</div><div class="detail-code">${escapeHtml(s.example)}</div></div>`;
+    }
+    if (s.callout) {
+      html += `<div class="detail-section"><div class="detail-callout"><i class="fa-solid fa-bolt"></i><span><strong>Why this matters:</strong> ${s.callout}</span></div></div>`;
+    }
+    html += `</div></div>`;
+  });
+  html += '</div>';
+  el.innerHTML = html;
+  applyHighlighting();
+}
+
+function escapeHtml(str) {
+  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function toggleNode(flow, step) {
+  if (expandedNodes[flow] === step) expandedNodes[flow] = null;
+  else expandedNodes[flow] = step;
+  renderFlow(flow === 'freeform' ? 'flow-freeform' : 'flow-enterprise', flow === 'freeform' ? freeformSteps : enterpriseSteps);
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  document.querySelectorAll('.flow-wrap').forEach(f => f.classList.toggle('active', f.id === 'flow-' + tab));
+  applyHighlighting();
+}
+
+function togglePrimitive(p) {
+  if (activePrimitive === p) activePrimitive = null;
+  else activePrimitive = p;
+  document.querySelectorAll('.sidebar-btn').forEach(b => b.classList.toggle('active', b.dataset.primitive === activePrimitive));
+  applyHighlighting();
+}
+
+function applyHighlighting() {
+  // Banner
+  const ffBanner = document.getElementById('banner-flow-freeform');
+  const epBanner = document.getElementById('banner-flow-enterprise');
+  if (ffBanner) ffBanner.classList.toggle('visible', activePrimitive === 'prompts');
+  if (epBanner) epBanner.classList.remove('visible');
+
+  document.querySelectorAll('.node-card').forEach(card => {
+    card.classList.remove('dimmed','highlighted','highlight-tools','highlight-resources','highlight-prompts');
+  });
+  document.querySelectorAll('.node-arrow').forEach(a => a.classList.remove('dimmed'));
+
+  if (!activePrimitive) return;
+
+  document.querySelectorAll('.node-card').forEach(card => {
+    const tags = JSON.parse(card.dataset.tags);
+    if (tags.includes(activePrimitive)) {
+      card.classList.add('highlighted', 'highlight-' + activePrimitive);
+    } else {
+      card.classList.add('dimmed');
+    }
+  });
+  document.querySelectorAll('.node-arrow').forEach(a => {
+    // Dim arrows between dimmed nodes
+    const flow = a.dataset.flow;
+    const idx = parseInt(a.dataset.idx);
+    const cards = document.querySelectorAll(`.node-card[data-flow="${flow}"]`);
+    const prev = cards[idx - 1];
+    const next = cards[idx];
+    if (prev && next && prev.classList.contains('dimmed') && next.classList.contains('dimmed')) {
+      a.classList.add('dimmed');
+    }
+  });
+}
+
+// ── Init ──
+renderFlow('flow-freeform', freeformSteps);
+renderFlow('flow-enterprise', enterpriseSteps);
+</script>
+</body>
+</html>
